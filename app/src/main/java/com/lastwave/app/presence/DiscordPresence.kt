@@ -51,6 +51,10 @@ object DiscordPresence {
 
     const val BUTTON_LABEL = "Play on Spotify"
 
+    /** Corner badge on the artwork. Pinned to a commit so branch changes cannot break it. */
+    const val BADGE_URL =
+        "https://raw.githubusercontent.com/jayceris/LastWave-Native/7c57439eea718548d9f533f091e4940398f42ef7/assets/presence_badge.png"
+
     /** Discord truncates nothing for us: over-long fields are dropped. */
     const val MAX_FIELD = 120
 
@@ -197,6 +201,7 @@ object DiscordPresence {
             timestamps?.let { put("timestamps", it) }
             put("assets", buildJsonObject {
                 largeImage(track.artworkUrl)?.let { put("large_image", it) }
+                put("small_image", BADGE_URL)
                 // Discord draws this as a third line; a single named after
                 // its song would just print the title twice.
                 if (album.isNotEmpty() && !album.equals(track.title.trim(), ignoreCase = true)) {

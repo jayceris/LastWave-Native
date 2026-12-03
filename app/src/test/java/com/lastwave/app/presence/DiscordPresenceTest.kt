@@ -110,11 +110,11 @@ class DiscordPresenceTest {
     }
 
     @Test
-    fun assetsCarryTrackArtworkAndAlbumWithoutAnAppBrandBadge() {
+    fun assetsCarryTrackArtworkAlbumAndBadge() {
         val playing = DiscordPresence.buildActivity(state(isPlaying = true), NOW_MS)["assets"]!!.jsonObject
         assertEquals("Afterglow", playing["large_text"]?.jsonPrimitive?.content)
         assertEquals("https://lh3.googleusercontent.com/cover=abc", playing["large_image"]?.jsonPrimitive?.content)
-        assertFalse(playing.containsKey("small_image"))
+        assertEquals(DiscordPresence.BADGE_URL, playing["small_image"]?.jsonPrimitive?.content)
         assertFalse(playing.containsKey("small_text"))
 
         // No album, or a single named after its song: no third line.
@@ -270,8 +270,6 @@ class DiscordPresenceTest {
     fun bufferingWhileTheUserWantsPlaybackStillReadsAsPlaying() {
         val stalled = state(isPlaying = false, isBuffering = true)
         val activity = DiscordPresence.buildActivity(stalled, NOW_MS)
-        val assets = activity["assets"]!!.jsonObject
-        // The track card has no LastWave-specific app badge.
         // The countdown bar stays up while the buffer refills, so the card
         // never reads as a frozen "paused" one in the middle of a stall.
         assertTrue(activity.containsKey("timestamps"))
@@ -299,7 +297,6 @@ class DiscordPresenceTest {
             "Paused \u00B7 Moondrop",
             str(activity, "state"),
         )
-        assertFalse(activity["assets"]!!.jsonObject.containsKey("small_image"))
         assertFalse(activity["assets"]!!.jsonObject.containsKey("small_text"))
         assertFalse(
             DiscordPresence.signature(paused) == DiscordPresence.signature(state()),
