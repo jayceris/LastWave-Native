@@ -50,8 +50,8 @@ import kotlinx.serialization.json.putJsonArray
  *   ┌────┐  Song title               <- details
  *   │art │  Artist · Hi-Res Lossless · 24-bit · 96 kHz   <- state, one line
  *   └────┘  ▁▁▁▁▁▁ 1:04 / 3:47       <- from the timestamps
- *   [ Listen On LastWave ]           <- opens the track
- *   [ Get LastWave ]                 <- opens this project's releases
+ *   [ Open Track ]                  <- opens the source track
+ *   [ Search on Spotify ]           <- searches Spotify
  * ```
  *
  * `status_display_type` is deliberately left unset so the compact member-list
@@ -137,7 +137,7 @@ object DiscordPresence {
      * visible on both platforms, so the audio format never depends on hovering.
      */
     fun stateLine(artist: String, album: String?, quality: String): String {
-        val head = artist.trim().ifEmpty { album?.trim()?.takeIf { it.isNotEmpty() } ?: "LastWave" }
+        val head = artist.trim().ifEmpty { album?.trim()?.takeIf { it.isNotEmpty() } ?: "Unknown artist" }
         return clip(if (quality.isEmpty()) head else "$head \u00B7 $quality", MAX_STATE)
     }
 
