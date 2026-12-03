@@ -112,8 +112,7 @@ class DiscordPresenceTest {
 
     @Test
     fun artworkIsOmittedWhenMissing() {
-        // No artwork URL: Discord gets the hosted logo, exactly as on desktop
-        // (the desktop client never substitutes a video thumbnail).
+        // No artwork URL: omit the image instead of showing app branding.
         assertNull(
             str(DiscordPresence.buildActivity(state(track = track(artworkUrl = null)), NOW_MS)["assets"], "large_image"),
         )
@@ -307,7 +306,7 @@ class DiscordPresenceTest {
                 NOW_MS,
             )["state"]?.jsonPrimitive?.content,
         )
-        assertEquals("LastWave", DiscordPresence.stateLine("", null, ""))
+        assertEquals("Unknown artist", DiscordPresence.stateLine("", null, ""))
     }
 
     // ---- A buffer stall is not a pause ------------------------------------
