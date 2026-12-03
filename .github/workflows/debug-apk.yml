@@ -24,6 +24,9 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
+      - name: Run Discord presence tests
+        run: bash ./gradlew :app:testDebugUnitTest --tests 'com.lastwave.app.presence.*' --stacktrace
+
       - name: Build debug APK
         run: bash ./gradlew :app:assembleDebug --stacktrace
 

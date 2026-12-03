@@ -16,14 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Locks the Discord Rich Presence payload to the format the desktop client
- * publishes (`LastWave-Desktop/lib/features/presence/discord_presence_service.dart`),
- * so a profile can never read differently between the two apps: same activity
- * type, same lines, same asset keys, same two buttons, same clip lengths.
- *
- * Also the regression net for the parts that are easy to get quietly wrong:
- * position ticks must not change the signature, an unknown quality must never
- * become a number, and a stale position past the track end must not push the
+ * Locks the Discord Rich Presence payload to the Spotify-style card, and covers
+ * the parts that are easy to get quietly wrong: position ticks must not change
+ * the signature, and a stale position past the track end must not push the
  * progress bar negative.
  */
 class DiscordPresenceTest {
@@ -80,34 +75,9 @@ class DiscordPresenceTest {
         // The compact member-list line reads "Listening to Spotify".
         assertEquals("Spotify", str(activity, "name"))
         assertEquals("Sunglasses at Night", str(activity, "details"))
-        assertEquals("Moondrop \u00B7 Hi-Res Lossless \u00B7 24-bit \u00B7 96 kHz", str(activity, "state"))
+        assertEquals("Moondrop", str(activity, "state"))
         // No status_display_type: Discord uses the activity name directly.
         assertNull(activity["status_display_type"])
-        // Discord's mobile clients collapse a newline in `state` to an
-        // ellipsis, so the quality must never move to a second line.
-        assertFalse(str(activity, "state")!!.contains('\n'))
-    }
-
-    @Test
-    fun qualityLineDescribesOnlyWhatWasMeasured() {
-        // CD-quality lossless: 16-bit at 44.1kHz is Lossless, not Hi-Res.
-        assertEquals(
-            "Lossless \u00B7 16-bit \u00B7 44.1 kHz",
-            DiscordPresence.qualityLine(state(bitDepth = 16, samplingRateKHz = 44.1)),
-        )
-        // A lossy stream claims nothing about depth it never reported.
-        assertEquals(
-            "",
-            DiscordPresence.qualityLine(
-                state(isLossless = false, bitDepth = null, samplingRateKHz = null, audioCodec = null, bitrateKbps = 128),
-            ),
-        )
-        // Spatial is reported only when the codec says so — and the lossless
-        // tier still stands on its own.
-        assertEquals(
-            "Lossless \u00B7 48 kHz \u00B7 ATMOS",
-            DiscordPresence.qualityLine(state(audioCodec = "EC-3 ATMOS", bitDepth = null, samplingRateKHz = 48.0)),
-        )
     }
 
     @Test
@@ -147,38 +117,21 @@ class DiscordPresenceTest {
         assertFalse(playing.containsKey("small_image"))
         assertFalse(playing.containsKey("small_text"))
 
-        val lossy = DiscordPresence.buildActivity(
-            state(isLossless = false, bitDepth = null, samplingRateKHz = null, audioCodec = null, bitrateKbps = 128),
-            NOW_MS,
-        )["assets"]!!.jsonObject
-        assertFalse(lossy.containsKey("small_image"))
-        assertFalse(lossy.containsKey("small_text"))
-
-        // No album: the title stands in, exactly as on desktop.
-        val noAlbum = DiscordPresence.buildActivity(state(track = track(album = null)), NOW_MS)["assets"]!!.jsonObject
-        assertEquals("Sunglasses at Night", noAlbum["large_text"]?.jsonPrimitive?.content)
+        // No album, or a single named after its song: no third line.
+        for (album in listOf(null, "Sunglasses at Night")) {
+            val assets = DiscordPresence.buildActivity(state(track = track(album = album)), NOW_MS)["assets"]!!.jsonObject
+            assertFalse(assets.containsKey("large_text"))
+        }
     }
 
     @Test
-    fun buttonsOpenTheSourceTrackAndSpotifySearch() {
+    fun oneButtonSearchesSpotify() {
         val buttons = DiscordPresence.buildActivity(state(), NOW_MS)["buttons"]!!.jsonArray
-        assertEquals(2, buttons.size)
-        assertEquals("Open Track", buttons[0].jsonObject["label"]?.jsonPrimitive?.content)
-        assertEquals(
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            buttons[0].jsonObject["url"]?.jsonPrimitive?.content,
-        )
-        assertEquals("Search on Spotify", buttons[1].jsonObject["label"]?.jsonPrimitive?.content)
+        assertEquals(1, buttons.size)
+        assertEquals("Play on Spotify", buttons[0].jsonObject["label"]?.jsonPrimitive?.content)
         assertEquals(
             "https://open.spotify.com/search/Sunglasses+at+Night+Moondrop",
-            buttons[1].jsonObject["url"]?.jsonPrimitive?.content,
-        )
-
-        // Without a video id, search YouTube by track metadata.
-        val local = DiscordPresence.buildActivity(state(track = track(videoId = null)), NOW_MS)["buttons"]!!.jsonArray
-        assertEquals(
-            "https://www.youtube.com/results?search_query=Sunglasses+at+Night+Moondrop",
-            local[0].jsonObject["url"]?.jsonPrimitive?.content,
+            buttons[0].jsonObject["url"]?.jsonPrimitive?.content,
         )
     }
 
@@ -230,10 +183,8 @@ class DiscordPresenceTest {
     fun signatureChangesWithEverythingTheCardShows() {
         val base = DiscordPresence.signature(state())
         assertFalse(base == DiscordPresence.signature(state(isPlaying = false)))
-        assertFalse(base == DiscordPresence.signature(state(bitrateKbps = 320)))
         assertFalse(base == DiscordPresence.signature(state(durationMs = 300_000L)))
         assertFalse(base == DiscordPresence.signature(state(track = track(title = "Different"))))
-        assertFalse(base == DiscordPresence.signature(state(isLossless = false, audioCodec = "MP3 320k")))
         assertEquals("none", DiscordPresence.signature(state(track = null)))
     }
 
@@ -280,8 +231,7 @@ class DiscordPresenceTest {
 
     @Test
     fun longFieldsAreClippedNotDropped() {
-        // Clipping is the desktop client's: limit-1 characters plus the marker,
-        // so both apps emit byte-identical fields.
+        // limit-1 characters plus the marker.
         val details = DiscordPresence.buildActivity(
             state(track = track(title = "A".repeat(400))),
             NOW_MS,
@@ -293,20 +243,20 @@ class DiscordPresenceTest {
             state(track = track(artist = "B".repeat(300))),
             NOW_MS,
         )["state"]!!.jsonPrimitive.content
-        assertEquals(DiscordPresence.MAX_STATE + 2, status.length)
+        assertEquals(DiscordPresence.MAX_FIELD + 2, status.length)
         assertTrue(status.endsWith("..."))
     }
 
     @Test
     fun unknownArtistFallsBackToAlbumThenAppName() {
         assertEquals(
-            "Afterglow \u00B7 Lossless \u00B7 16-bit \u00B7 44.1 kHz",
+            "Afterglow",
             DiscordPresence.buildActivity(
-                state(track = track(artist = "  ", album = "Afterglow"), bitDepth = 16, samplingRateKHz = 44.1),
+                state(track = track(artist = "  ", album = "Afterglow")),
                 NOW_MS,
             )["state"]?.jsonPrimitive?.content,
         )
-        assertEquals("Unknown artist", DiscordPresence.stateLine("", null, ""))
+        assertEquals("Unknown artist", DiscordPresence.stateLine("", null))
     }
 
     // ---- A buffer stall is not a pause ------------------------------------
@@ -346,7 +296,7 @@ class DiscordPresenceTest {
         val activity = DiscordPresence.buildActivity(paused, NOW_MS)
         assertNull(activity["timestamps"])
         assertEquals(
-            "Paused \u00B7 Moondrop \u00B7 Hi-Res Lossless \u00B7 24-bit \u00B7 96 kHz",
+            "Paused \u00B7 Moondrop",
             str(activity, "state"),
         )
         assertFalse(activity["assets"]!!.jsonObject.containsKey("small_image"))
