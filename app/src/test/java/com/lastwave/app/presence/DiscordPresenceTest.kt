@@ -74,16 +74,14 @@ class DiscordPresenceTest {
     // ---- Card shape -------------------------------------------------------
 
     @Test
-    fun cardIsListeningToLastWaveWithTitleAndArtist() {
+    fun cardIsListeningToSpotifyWithTitleAndArtist() {
         val activity = DiscordPresence.buildActivity(state(), NOW_MS)
         assertEquals(2, activity["type"]?.jsonPrimitive?.int) // 2 = Listening
-        // The compact member-list line renders "Listening to " + name, so the
-        // name carries the track to read "Listening to LastWave · <song>".
-        assertEquals("LastWave \u00B7 Sunglasses at Night", str(activity, "name"))
+        // The compact member-list line reads "Listening to Spotify".
+        assertEquals("Spotify", str(activity, "name"))
         assertEquals("Sunglasses at Night", str(activity, "details"))
         assertEquals("Moondrop \u00B7 Hi-Res Lossless \u00B7 24-bit \u00B7 96 kHz", str(activity, "state"))
-        // No status_display_type: the compact member-list line falls back to
-        // the activity name, so others see "Listening to LastWave".
+        // No status_display_type: Discord uses the activity name directly.
         assertNull(activity["status_display_type"])
         // Discord's mobile clients collapse a newline in `state` to an
         // ellipsis, so the quality must never move to a second line.
@@ -113,25 +111,22 @@ class DiscordPresenceTest {
     }
 
     @Test
-    fun artworkFallsBackToTheHostedLogoLikeDesktop() {
+    fun artworkIsOmittedWhenMissing() {
         // No artwork URL: Discord gets the hosted logo, exactly as on desktop
         // (the desktop client never substitutes a video thumbnail).
-        assertEquals(
-            DiscordPresence.DISCORD_LOGO_URL,
+        assertNull(
             str(DiscordPresence.buildActivity(state(track = track(artworkUrl = null)), NOW_MS)["assets"], "large_image"),
         )
     }
 
     @Test
-    fun artworkFallsBackToLogoWhenNotHttp() {
+    fun artworkIsOmittedWhenNotHttp() {
         assertEquals(
             "https://lh3.googleusercontent.com/cover=abc",
             str(DiscordPresence.buildActivity(state(), NOW_MS)["assets"], "large_image"),
         )
-        // A local file path cannot be fetched by Discord, and neither can a
-        // missing one — both fall back to the same hosted logo as desktop.
-        assertEquals(
-            DiscordPresence.DISCORD_LOGO_URL,
+        // Local file paths and missing artwork are not fetchable by Discord.
+        assertNull(
             str(
                 DiscordPresence.buildActivity(
                     state(track = track(artworkUrl = "/data/user/0/com.lastwave.app/files/cover.jpg", videoId = null)),
@@ -140,31 +135,25 @@ class DiscordPresenceTest {
                 "large_image",
             ),
         )
-        assertEquals(
-            DiscordPresence.DISCORD_LOGO_URL,
+        assertNull(
             str(DiscordPresence.buildActivity(state(track = track(artworkUrl = null, videoId = null)), NOW_MS)["assets"], "large_image"),
         )
     }
 
     @Test
-    fun assetsCarryTheCoverAlbumTextAndBrandBadge() {
+    fun assetsCarryTrackArtworkAndAlbumWithoutAnAppBrandBadge() {
         val playing = DiscordPresence.buildActivity(state(isPlaying = true), NOW_MS)["assets"]!!.jsonObject
         assertEquals("Afterglow", playing["large_text"]?.jsonPrimitive?.content)
         assertEquals("https://lh3.googleusercontent.com/cover=abc", playing["large_image"]?.jsonPrimitive?.content)
-        // The brand badge is the same hosted logo on every track, and its
-        // tooltip carries the measured audio-format line.
-        assertEquals(DiscordPresence.DISCORD_LOGO_URL, playing["small_image"]?.jsonPrimitive?.content)
-        assertEquals(
-            "LastWave \u00B7 Hi-Res Lossless \u00B7 24-bit \u00B7 96 kHz",
-            playing["small_text"]?.jsonPrimitive?.content,
-        )
+        assertFalse(playing.containsKey("small_image"))
+        assertFalse(playing.containsKey("small_text"))
 
-        // Unknown quality: the badge still carries the brand, alone.
         val lossy = DiscordPresence.buildActivity(
             state(isLossless = false, bitDepth = null, samplingRateKHz = null, audioCodec = null, bitrateKbps = 128),
             NOW_MS,
         )["assets"]!!.jsonObject
-        assertEquals("LastWave", lossy["small_text"]?.jsonPrimitive?.content)
+        assertFalse(lossy.containsKey("small_image"))
+        assertFalse(lossy.containsKey("small_text"))
 
         // No album: the title stands in, exactly as on desktop.
         val noAlbum = DiscordPresence.buildActivity(state(track = track(album = null)), NOW_MS)["assets"]!!.jsonObject
@@ -172,26 +161,24 @@ class DiscordPresenceTest {
     }
 
     @Test
-    fun buttonsOpenTheTrackAndTheProject() {
+    fun buttonsOpenTheSourceTrackAndSpotifySearch() {
         val buttons = DiscordPresence.buildActivity(state(), NOW_MS)["buttons"]!!.jsonArray
         assertEquals(2, buttons.size)
-        assertEquals("Listen On LastWave", buttons[0].jsonObject["label"]?.jsonPrimitive?.content)
+        assertEquals("Open Track", buttons[0].jsonObject["label"]?.jsonPrimitive?.content)
         assertEquals(
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             buttons[0].jsonObject["url"]?.jsonPrimitive?.content,
         )
-        assertEquals("Get LastWave", buttons[1].jsonObject["label"]?.jsonPrimitive?.content)
-        // Native build, not the desktop one.
+        assertEquals("Search on Spotify", buttons[1].jsonObject["label"]?.jsonPrimitive?.content)
         assertEquals(
-            "https://github.com/Clash-Projects/LastWave-Native",
+            "https://open.spotify.com/search/Sunglasses+at+Night+Moondrop",
             buttons[1].jsonObject["url"]?.jsonPrimitive?.content,
         )
 
-        // No video id (a local/downloaded file): the first button has nowhere
-        // to deep-link, so it falls back to the releases page.
+        // Without a video id, search YouTube by track metadata.
         val local = DiscordPresence.buildActivity(state(track = track(videoId = null)), NOW_MS)["buttons"]!!.jsonArray
         assertEquals(
-            "https://github.com/Clash-Projects/LastWave-Native/releases",
+            "https://www.youtube.com/results?search_query=Sunglasses+at+Night+Moondrop",
             local[0].jsonObject["url"]?.jsonPrimitive?.content,
         )
     }
@@ -265,17 +252,14 @@ class DiscordPresenceTest {
     }
 
     @Test
-    fun largeImagePrefersArtworkThenTheHostedLogo() {
+    fun largeImageOnlyAcceptsRemoteArtwork() {
         assertEquals(
             "https://example.com/cover.jpg",
             DiscordPresence.largeImage("https://example.com/cover.jpg"),
         )
-        assertEquals(DiscordPresence.DISCORD_LOGO_URL, DiscordPresence.largeImage(null))
-        assertEquals(
-            DiscordPresence.DISCORD_LOGO_URL,
-            DiscordPresence.largeImage("/data/user/0/com.lastwave.app/files/cover.jpg"),
-        )
-        assertEquals(DiscordPresence.DISCORD_LOGO_URL, DiscordPresence.largeImage(""))
+        assertNull(DiscordPresence.largeImage(null))
+        assertNull(DiscordPresence.largeImage("/data/user/0/com.lastwave.app/files/cover.jpg"))
+        assertNull(DiscordPresence.largeImage(""))
     }
 
     @Test
@@ -338,9 +322,7 @@ class DiscordPresenceTest {
         val stalled = state(isPlaying = false, isBuffering = true)
         val activity = DiscordPresence.buildActivity(stalled, NOW_MS)
         val assets = activity["assets"]!!.jsonObject
-        // The brand badge is constant — only the play state and bar must not
-        // read as "paused" during a stall.
-        assertEquals(DiscordPresence.DISCORD_LOGO_URL, assets["small_image"]?.jsonPrimitive?.content)
+        // The track card has no LastWave-specific app badge.
         // The countdown bar stays up while the buffer refills, so the card
         // never reads as a frozen "paused" one in the middle of a stall.
         assertTrue(activity.containsKey("timestamps"))
@@ -368,10 +350,8 @@ class DiscordPresenceTest {
             "Paused \u00B7 Moondrop \u00B7 Hi-Res Lossless \u00B7 24-bit \u00B7 96 kHz",
             str(activity, "state"),
         )
-        assertEquals(
-            "LastWave \u00B7 Paused \u00B7 Hi-Res Lossless \u00B7 24-bit \u00B7 96 kHz",
-            str(activity["assets"], "small_text"),
-        )
+        assertFalse(activity["assets"]!!.jsonObject.containsKey("small_image"))
+        assertFalse(activity["assets"]!!.jsonObject.containsKey("small_text"))
         assertFalse(
             DiscordPresence.signature(paused) == DiscordPresence.signature(state()),
         )

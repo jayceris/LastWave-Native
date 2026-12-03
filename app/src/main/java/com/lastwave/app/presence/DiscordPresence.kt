@@ -32,7 +32,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 /**
- * Discord Rich Presence ("Listening to LastWave") payload builder.
+ * Discord Rich Presence ("Listening to Spotify") payload builder.
  *
  * Ported field for field from the desktop client
  * (`LastWave-Desktop/lib/features/presence/discord_presence_service.dart`) so a
@@ -46,10 +46,9 @@ import kotlinx.serialization.json.putJsonArray
  *
  * The card one [buildActivity] call produces:
  * ```
- *   Listening to LastWave · Song title  <- type 2 + name (see [activityName])
+ *   Listening to Spotify              <- type 2 + name (see [activityName])
  *   ┌────┐  Song title               <- details
  *   │art │  Artist · Hi-Res Lossless · 24-bit · 96 kHz   <- state, one line
- *   │  ○ │  (brand badge)            <- small_image
  *   └────┘  ▁▁▁▁▁▁ 1:04 / 3:47       <- from the timestamps
  *   [ Listen On LastWave ]           <- opens the track
  *   [ Get LastWave ]                 <- opens this project's releases
@@ -57,11 +56,10 @@ import kotlinx.serialization.json.putJsonArray
  *
  * `status_display_type` is deliberately left unset so the compact member-list
  * line falls back to the activity name: with [activityName] that reads
- * "Listening to LastWave · <song>". The audio-format line rides in `state` on
+ * "Listening to Spotify". Track title and artist remain in the card body. The audio-format line rides in `state` on
  * the same line as the artist: Discord on Android collapses a newline in
- * `state` to an ellipsis and has no hover, so a separate line (or only the
- * `small_text` tooltip) would hide the quality on mobile. The badge tooltip
- * still carries it for desktop viewers.
+ * `state` to an ellipsis and has no hover, so a separate line would hide the
+ * quality on mobile.
  *
  * Deliberately free of Android and Discord SDK types: every rule here is pure,
  * so the format is unit-testable on the JVM and can never drift from the
@@ -83,14 +81,8 @@ object DiscordPresence {
      */
     const val APPLICATION_ID = "1552563991426105414"
 
-    /**
-     * Repo the card's buttons open — this Android project, so "Get LastWave"
-     * lands on the native build.
-     */
-    const val PROJECT_URL = "https://github.com/Clash-Projects/LastWave-Native"
-    const val RELEASES_URL = "$PROJECT_URL/releases"
-    const val DEFAULT_BUTTON_1 = "Listen On LastWave"
-    const val DEFAULT_BUTTON_2 = "Get LastWave"
+    const val DEFAULT_BUTTON_1 = "Open Track"
+    const val DEFAULT_BUTTON_2 = "Search on Spotify"
 
     /** Discord truncates nothing for us: over-long fields are dropped. */
     const val MAX_FIELD = 120
@@ -113,15 +105,6 @@ object DiscordPresence {
      */
     const val RETRY_INTERVAL_MS = 15_000L
 
-    /**
-     * Brand mark for the card's small badge and the fallback large image —
-     * this project's hosted logo URL. Discord resolves https URLs in asset
-     * slots exactly like Rich Presence asset keys, so no Developer Portal
-     * upload is required.
-     */
-    const val DISCORD_LOGO_URL =
-        "https://raw.githubusercontent.com/Clash-Projects/LastWave-Native/main/assets/lastwave_logo.png"
-
     /** 2 = "Listening to". */
     const val TYPE_LISTENING = 2
 
@@ -141,16 +124,8 @@ object DiscordPresence {
         return if (trimmed.length > limit) trimmed.substring(0, limit - 1) + "..." else trimmed
     }
 
-    /**
-     * The activity name. Discord prefixes it with "Listening to" in the member
-     * list, so appending the track makes the compact line read
-     * `Listening to LastWave · <song>`. The plain app name is used when there
-     * is no track text.
-     */
-    fun activityName(title: String): String {
-        val trimmed = title.trim()
-        return if (trimmed.isEmpty()) "LastWave" else "LastWave \u00B7 " + clip(trimmed)
-    }
+    /** Discord prefixes this with "Listening to" in the member list. */
+    fun activityName(): String = "Spotify"
 
     /**
      * The card's subtitle: the track's artist, then the measured quality.
@@ -192,15 +167,10 @@ object DiscordPresence {
         else String.format(java.util.Locale.US, "%.1f kHz", rateKhz)
     }
 
-    /**
-     * Cover Discord can actually fetch: the track's own http(s) artwork, else
-     * the hosted logo — exactly what the desktop client sends. A local file
-     * path cannot be fetched by Discord, and the desktop never substitutes a
-     * video thumbnail. Pure so the format stays unit-testable.
-     */
-    fun largeImage(artworkUrl: String?): String {
+    /** Only use remotely fetchable track artwork; never substitute app branding. */
+    fun largeImage(artworkUrl: String?): String? {
         val artwork = artworkUrl?.trim().orEmpty()
-        return if (artwork.startsWith("http://") || artwork.startsWith("https://")) artwork else DISCORD_LOGO_URL
+        return artwork.takeIf { it.startsWith("http://") || it.startsWith("https://") }
     }
 
     /**
@@ -297,41 +267,32 @@ object DiscordPresence {
         val quality = qualityLine(state)
         val baseState = stateLine(track.artist, track.album, quality)
         val displayState = if (playing) baseState else clip("Paused \u00B7 $baseState", MAX_STATE)
-        // The desktop card keeps the subtitle for the artist and parks the
-        // audio-format line in the brand badge's tooltip.
-        val smallText = clip(
-            when {
-                !playing && quality.isEmpty() -> "LastWave \u00B7 Paused"
-                !playing -> "LastWave \u00B7 Paused \u00B7 $quality"
-                quality.isEmpty() -> "LastWave"
-                else -> "LastWave \u00B7 $quality"
-            },
-        )
-
         return buildJsonObject {
             put("type", TYPE_LISTENING)
-            put("name", activityName(title))
+            put("name", activityName())
             put("details", title)
             put("state", displayState)
             timestamps?.let { put("timestamps", it) }
             put("assets", buildJsonObject {
-                put("large_image", largeImage(track.artworkUrl))
+                largeImage(track.artworkUrl)?.let { put("large_image", it) }
                 put("large_text", if (album.isEmpty()) title else clip(album))
-                // Brand badge, drawn as the little corner overlay; its tooltip
-                // carries the audio-format line, exactly as on desktop.
-                put("small_image", DISCORD_LOGO_URL)
-                put("small_text", smallText)
             })
+            val spotifyQuery = java.net.URLEncoder.encode("$title ${track.artist}".trim(), "UTF-8")
             putJsonArray("buttons") {
-                // Buttons are plain URLs and cannot detect the app, so the
-                // first one opens the track itself rather than a search page.
                 add(buildJsonObject {
                     put("label", DEFAULT_BUTTON_1)
-                    put("url", if (videoId.isEmpty()) RELEASES_URL else "https://www.youtube.com/watch?v=$videoId")
+                    put(
+                        "url",
+                        if (videoId.isEmpty()) {
+                            "https://www.youtube.com/results?search_query=$spotifyQuery"
+                        } else {
+                            "https://www.youtube.com/watch?v=$videoId"
+                        },
+                    )
                 })
                 add(buildJsonObject {
                     put("label", DEFAULT_BUTTON_2)
-                    put("url", PROJECT_URL)
+                    put("url", "https://open.spotify.com/search/$spotifyQuery")
                 })
             }
             put("instance", JsonPrimitive(true))
